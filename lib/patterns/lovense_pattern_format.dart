@@ -102,7 +102,7 @@ class LovensePatternFormat {
       final label = (r['name'] ?? r['label']) as String? ?? '';
       final p = parse(
         r['raw'] as String,
-        name: _hashLabel.hasMatch(label) ? '' : prettyName(label),
+        name: label.trim().isEmpty || _hashLabel.hasMatch(label) ? '' : prettyName(label),
         author: author == null || author.isEmpty ? null : author,
         source: source,
       );

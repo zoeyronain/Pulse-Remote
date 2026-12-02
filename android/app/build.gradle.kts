@@ -1,8 +1,25 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
 }
+
+// The installed app's ID. Override it without editing this file: set
+// pulse.applicationId in android/pulse.local.properties (not committed), pass
+// -Ppulse.applicationId=..., or set PULSE_APPLICATION_ID. The Kotlin package
+// (namespace) stays the same either way.
+val pulseLocalProperties = Properties().apply {
+    // Not local.properties: Flutter rewrites that file on every build.
+    val file = rootProject.file("pulse.local.properties")
+    if (file.exists()) file.reader().use { load(it) }
+}
+val pulseApplicationId: String =
+    (project.findProperty("pulse.applicationId") as String?)
+        ?: System.getenv("PULSE_APPLICATION_ID")
+        ?: pulseLocalProperties.getProperty("pulse.applicationId")
+        ?: "dev.pulseremote.pulse_remote"
 
 android {
     namespace = "dev.pulseremote.pulse_remote"
@@ -15,8 +32,7 @@ android {
     }
 
     defaultConfig {
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
-        applicationId = "dev.pulseremote.pulse_remote"
+        applicationId = pulseApplicationId
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion
@@ -35,6 +51,8 @@ android {
     //   flutter run --flavor dev
     buildFeatures {
         resValues = true // the per-flavor app name below
+        aidl = true // iAdb (com/iadb) and the Lovense file service
+        buildConfig = true // version code for the iAdb file service
     }
     flavorDimensions += "env"
     productFlavors {
@@ -55,6 +73,7 @@ android {
             // TODO: Add your own signing config for the release build.
             // Signing with the debug keys for now, so `flutter run --release` works.
             signingConfig = signingConfigs.getByName("debug")
+            proguardFiles("proguard-rules.pro")
         }
     }
 }
@@ -67,4 +86,12 @@ kotlin {
 
 flutter {
     source = "../.."
+}
+
+dependencies {
+    // iAdb-api sources (com/iadb) use these annotations.
+    implementation("androidx.annotation:annotation:1.9.1")
+    // Shizuku client API (Apache-2.0): also works with Shizuku-Next and other forks.
+    implementation("dev.rikka.shizuku:api:13.1.5")
+    implementation("dev.rikka.shizuku:provider:13.1.5")
 }

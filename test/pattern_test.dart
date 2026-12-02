@@ -47,4 +47,51 @@ void main() {
       expect(rec.isRecording, isFalse);
     });
   });
+
+  test('player pauses (toys at 0, position held), resumes, changes speed, and can play once', () {
+    fakeAsync((async) {
+      final sent = <Map<String, int>>[];
+      var ended = 0;
+      final player = PatternPlayer(sent.add, onEnd: () => ended++);
+      player.play(Pattern(name: 'p', steps: [1, 2, 3, 4]));
+      async.elapse(const Duration(milliseconds: 150)); // frames 0, 1
+      expect(player.position, 1);
+
+      player.pause();
+      expect(player.isPaused, isTrue);
+      expect(player.isPlaying, isFalse);
+      expect(sent.last, {'v': 0});
+      async.elapse(const Duration(seconds: 1));
+      expect(player.position, 1, reason: 'held while paused');
+      expect(sent.last, {'v': 0});
+
+      player.seekTo(3); // moves without playing while paused
+      expect(sent.last, {'v': 0});
+      player.seekTo(1);
+      player.resume();
+      expect(sent.last, {'v': 2}, reason: 'carries on from the paused frame');
+
+      // Double speed: a frame every 50 ms.
+      player.setSpeed(2);
+      async.elapse(const Duration(milliseconds: 50));
+      expect(sent.last, {'v': 3});
+      async.elapse(const Duration(milliseconds: 50));
+      expect(sent.last, {'v': 4});
+
+      // Play once: stops after the last frame instead of looping.
+      player.loop = false;
+      async.elapse(const Duration(milliseconds: 50));
+      expect(player.current, isNull);
+      expect(ended, 1);
+      expect(sent.last, isEmpty);
+
+      player.loop = true;
+      player.play(Pattern(name: 'p', steps: [1, 2]), start: 1);
+      expect(sent.last, {'v': 2});
+      async.elapse(const Duration(milliseconds: 50));
+      expect(sent.last, {'v': 1}, reason: 'looped, still at double speed');
+      expect(ended, 1);
+      player.stop(silent: true);
+    });
+  });
 }

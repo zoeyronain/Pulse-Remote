@@ -1,8 +1,8 @@
 #!/bin/sh
 # Run from server/ on your PC: builds the relay and installs it on the
-# container over SSH. Usage: deploy/install.sh [root@192.168.50.80]
+# server over SSH. Usage: deploy/install.sh root@RELAY_HOST
 set -eu
-HOST="${1:-root@192.168.50.80}"
+HOST="${1:?usage: deploy/install.sh root@RELAY_HOST}"
 cd "$(dirname "$0")/.."
 mkdir -p build
 dart compile exe bin/relay.dart -o build/pulse-relay

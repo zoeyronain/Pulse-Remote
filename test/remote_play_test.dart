@@ -5,6 +5,7 @@ import 'package:fake_async/fake_async.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pulse_remote/protocol/lovense_protocol.dart';
+import 'package:pulse_remote/patterns/pattern.dart';
 import 'package:pulse_remote/remote/lovense_cloud.dart';
 import 'package:pulse_remote/remote/remote_session.dart';
 import 'package:pulse_remote/remote/socket_io_v2.dart';
@@ -98,10 +99,12 @@ void main() {
     late _FakeSocket socket;
     late List<(Uri, Map<String, Object?>)> posts;
 
-    RemoteSession newSession() {
+    RemoteSession newSession({String builtInToken = '', String builtInWebsiteName = ''}) {
       socket = _FakeSocket();
       posts = [];
       return RemoteSession(
+        builtInToken: builtInToken,
+        builtInWebsiteName: builtInWebsiteName,
         poster: (url, body) async {
           posts.add((url, body));
           if (url == LovenseCloud.getTokenUrl) {
@@ -184,6 +187,38 @@ void main() {
         async.elapse(const Duration(milliseconds: 250));
         expect(socket.events.last.data, containsPair('action', 'Vibrate1:20'));
 
+        // Its own pattern player drives only the remote toys, with pause and speed.
+        expect(s.patternPlayer.canPlay, isTrue);
+        socket.sent.clear();
+        s.patternPlayer.play(
+          Pattern.channels(
+            name: 'p',
+            functions: const ['v1', 'v2'],
+            frames: const [
+              [10, 0],
+              [0, 15],
+            ],
+          ),
+        );
+        async.elapse(const Duration(milliseconds: 250));
+        // Sent at most every 200 ms, so the newest frame wins.
+        expect(socket.events.map((e) => (e.data as Map)['action']), contains('Vibrate2:15'));
+        // Frames from the Patterns tab don't fight it while it plays.
+        s.applyFrame({'v1': 3, 'v2': 3});
+        expect(s.toys.single.levels, isNot([3, 3]));
+        s.patternPlayer.pause();
+        async.elapse(const Duration(milliseconds: 250));
+        expect(s.toys.single.levels, [0, 0]);
+        s.patternPlayer.setSpeed(2);
+        s.patternPlayer.resume();
+        expect(s.patternPlayer.speed, 2);
+        async.elapse(const Duration(milliseconds: 100));
+        expect(s.toys.single.levels.any((l) => l > 0), isTrue);
+        // A slider takes over.
+        s.setPercent('e1', 0, 100);
+        expect(s.patternPlayer.pattern, isNull);
+        async.elapse(const Duration(milliseconds: 250));
+
         socket.sent.clear();
         s.stopAll();
         expect(socket.events.single.data, containsPair('action', 'Stop'));
@@ -198,6 +233,121 @@ void main() {
         async.flushMicrotasks();
         expect(socket.closed, isTrue);
         expect(s.state, RemoteState.idle);
+        s.dispose();
+      });
+    });
+
+    test('a build with a built-in token and Website Name is ready at once; saved ones win', () {
+      fakeAsync((async) {
+        final s = newSession(builtInToken: 'BUILT', builtInWebsiteName: 'Built Site');
+        s.load();
+        async.flushMicrotasks();
+        expect(s.isSetUp, isTrue);
+        expect(s.state, RemoteState.idle);
+        expect(s.usingBuiltInToken, isTrue);
+        expect(s.platform, 'Built Site');
+        expect(s.hasSavedToken, isFalse);
+
+        s.connect();
+        async.flushMicrotasks();
+        expect(posts.first.$2, containsPair('token', 'BUILT'));
+        expect(posts.last.$2, containsPair('platform', 'Built Site'));
+        s.disconnect();
+        async.flushMicrotasks();
+
+        // Your own token and name take over…
+        s.saveSettings(developerToken: 'MINE', websiteName: 'My Site');
+        async.flushMicrotasks();
+        expect(s.usingBuiltInToken, isFalse);
+        posts.clear();
+        s.connect();
+        async.flushMicrotasks();
+        expect(posts.first.$2, containsPair('token', 'MINE'));
+        expect(posts.last.$2, containsPair('platform', 'My Site'));
+        s.disconnect();
+        async.flushMicrotasks();
+
+        // …until you go back to the built-in ones.
+        s.forgetSettings();
+        async.flushMicrotasks();
+        expect(s.state, RemoteState.idle);
+        expect(s.usingBuiltInToken, isTrue);
+        expect(s.platform, 'Built Site');
+        posts.clear();
+        s.connect();
+        async.flushMicrotasks();
+        expect(posts.first.$2, containsPair('token', 'BUILT'));
+        s.disconnect();
+        async.flushMicrotasks();
+        s.dispose();
+      });
+    });
+
+    test('Firebase defaults override the build and are overridden by app settings', () {
+      fakeAsync((async) {
+        final s = newSession(builtInToken: 'BUILT', builtInWebsiteName: 'Built Site');
+        s.load();
+        async.flushMicrotasks();
+        expect(s.defaultSource, 'build');
+
+        s.applyCloudDefaults(token: 'CLOUD', websiteName: 'Cloud Site');
+        expect(s.defaultSource, 'Firebase');
+        expect(s.platform, 'Cloud Site');
+        s.connect();
+        async.flushMicrotasks();
+        expect(posts.first.$2, containsPair('token', 'CLOUD'));
+        expect(posts.last.$2, containsPair('platform', 'Cloud Site'));
+        s.disconnect();
+        async.flushMicrotasks();
+
+        s.saveSettings(developerToken: 'MINE', websiteName: 'My Site');
+        async.flushMicrotasks();
+        s.applyCloudDefaults(token: 'CLOUD2', websiteName: 'Cloud Site 2');
+        expect(s.platform, 'My Site');
+        posts.clear();
+        s.connect();
+        async.flushMicrotasks();
+        expect(posts.first.$2, containsPair('token', 'MINE'));
+        s.disconnect();
+        async.flushMicrotasks();
+
+        // Empty Firebase values fall back to the build's.
+        s.forgetSettings();
+        async.flushMicrotasks();
+        s.applyCloudDefaults(token: '', websiteName: '');
+        expect(s.platform, 'Built Site');
+        expect(s.usingBuiltInToken, isTrue);
+        s.dispose();
+      });
+    });
+
+    test('Firebase defaults alone make remote play ready', () {
+      fakeAsync((async) {
+        final s = newSession();
+        s.load();
+        async.flushMicrotasks();
+        expect(s.state, RemoteState.notSetUp);
+        s.applyCloudDefaults(token: 'CLOUD', websiteName: 'Cloud Site');
+        expect(s.state, RemoteState.idle);
+        s.applyCloudDefaults(token: '', websiteName: '');
+        expect(s.state, RemoteState.notSetUp);
+        s.dispose();
+      });
+    });
+
+    test('without built-in settings, Forget leaves it not set up', () {
+      fakeAsync((async) {
+        final s = newSession();
+        s.load();
+        async.flushMicrotasks();
+        expect(s.state, RemoteState.notSetUp);
+        s.saveSettings(developerToken: 'MINE', websiteName: 'My Site');
+        async.flushMicrotasks();
+        expect(s.state, RemoteState.idle);
+        s.forgetSettings();
+        async.flushMicrotasks();
+        expect(s.state, RemoteState.notSetUp);
+        expect(s.hasToken, isFalse);
         s.dispose();
       });
     });

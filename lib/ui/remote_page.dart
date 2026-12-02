@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import '../remote/remote_session.dart';
 import 'motor_channel_card.dart';
 import 'motor_control_theme.dart';
+import 'pattern_player_screen.dart';
 
 Future<void> openRemotePage(BuildContext context) =>
     Navigator.of(context).push(MaterialPageRoute(builder: (_) => const RemotePage()));
@@ -80,6 +81,13 @@ class RemotePage extends StatelessWidget {
               value: s.followControls,
               onChanged: s.setFollowControls,
             ),
+            if (s.toys.isNotEmpty)
+              PatternPlayerCard(
+                transport: s.patternPlayer,
+                description:
+                    'Plays on the remote toys only, through Lovense\'s servers (step by step, so a slow connection '
+                    'can make it uneven).',
+              ),
             for (final t in s.toys) _RemoteToyCard(session: s, toy: t),
           ],
         ],
@@ -169,7 +177,8 @@ class _SettingsFormState extends State<_SettingsForm> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final hasToken = widget.session.hasToken;
+    final s = widget.session;
+    final hasToken = s.hasToken;
     final canSave = _site.text.trim().isNotEmpty && (hasToken || _token.text.trim().isNotEmpty) && !_saving;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -177,8 +186,12 @@ class _SettingsFormState extends State<_SettingsForm> {
         Text('Lovense developer settings', style: theme.textTheme.titleMedium),
         const SizedBox(height: 4),
         Text(
-          'From your Lovense developer dashboard (Standard Socket API). The token stays in this phone\'s '
-          'secure storage and is only sent to Lovense.',
+          s.hasBuiltInSettings
+              ? 'This app has a developer token and Website Name built in, so you can leave these as they are. '
+                    'To use your own (Lovense developer dashboard, Standard Socket API), enter them here; yours '
+                    'are kept in this phone\'s secure storage and only sent to Lovense.'
+              : 'From your Lovense developer dashboard (Standard Socket API). The token stays in this phone\'s '
+                    'secure storage and is only sent to Lovense.',
           style: theme.textTheme.bodySmall,
         ),
         const SizedBox(height: 12),
@@ -190,7 +203,11 @@ class _SettingsFormState extends State<_SettingsForm> {
           onChanged: (_) => setState(() {}),
           decoration: InputDecoration(
             labelText: 'Developer token',
-            hintText: hasToken ? 'Saved. Leave empty to keep it' : null,
+            hintText: s.usingBuiltInToken
+                ? 'Built in. Leave empty to use it'
+                : hasToken
+                ? 'Saved. Leave empty to keep it'
+                : null,
             suffixIcon: IconButton(
               tooltip: _hide ? 'Show token' : 'Hide token',
               icon: Icon(_hide ? Icons.visibility_outlined : Icons.visibility_off_outlined),
@@ -211,13 +228,13 @@ class _SettingsFormState extends State<_SettingsForm> {
         const SizedBox(height: 16),
         Row(
           children: [
-            if (hasToken)
+            if (s.hasSavedToken || s.hasSavedWebsiteName)
               TextButton(
                 onPressed: () async {
-                  await widget.session.forgetSettings();
+                  await s.forgetSettings();
                   widget.onDone?.call();
                 },
-                child: const Text('Forget'),
+                child: Text(s.hasBuiltInSettings ? 'Use built-in' : 'Forget'),
               ),
             const Spacer(),
             FilledButton(onPressed: canSave ? _save : null, child: const Text('Save')),

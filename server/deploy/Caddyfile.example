@@ -2,5 +2,5 @@
 # Caddy on the relay container). Caddy gets the certificate automatically
 # and forwards WebSockets without extra settings.
 relay.example.com {
-	reverse_proxy 192.168.50.80:8080
+	reverse_proxy RELAY_HOST:8080
 }

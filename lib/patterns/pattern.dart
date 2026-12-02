@@ -130,15 +130,34 @@ List<Pattern> builtInPatterns() {
 /// Plays a pattern on a loop, reporting each frame as function → level.
 /// An empty frame means stop.
 class PatternPlayer {
-  PatternPlayer(this.onFrame);
+  PatternPlayer(this.onFrame, {this.onEnd});
 
+  /// Gets each frame as it plays; `{}` means stopped, all-zero levels mean paused.
   final void Function(Map<String, int> frame) onFrame;
+
+  /// Called when a pattern ends on its own (only when [loop] is off).
+  void Function()? onEnd;
+
+  /// Speeds offered in the player, slowest first.
+  static const speeds = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
+
   Timer? _timer;
   Pattern? _pattern;
   int _index = 0;
+  bool _paused = false;
+  double _speed = 1;
+
+  /// Start again at the end. Off: stop after the last frame.
+  bool loop = true;
 
   Pattern? get current => _pattern;
+
+  /// True while frames are being sent (not when paused or stopped).
   bool get isPlaying => _timer != null;
+  bool get isPaused => _pattern != null && _paused;
+
+  /// Playback speed; 1 is the pattern's own pace.
+  double get speed => _speed;
 
   /// Index of the frame most recently sent.
   int get position => _position;
@@ -151,37 +170,88 @@ class PatternPlayer {
     return _position / (p.frames.length - 1);
   }
 
+  Duration get _period => Duration(microseconds: (_pattern!.stepMs * 1000 / _speed).round());
+
+  /// Plays [pattern] from frame [start].
+  void play(Pattern pattern, {int start = 0}) {
+    stop(silent: true);
+    if (pattern.frames.isEmpty) return;
+    _pattern = pattern;
+    _index = start.clamp(0, pattern.frames.length - 1);
+    _run();
+  }
+
+  void _run() {
+    _tick();
+    if (_pattern != null) _timer = Timer.periodic(_period, (_) => _tick());
+  }
+
   /// Jumps to [fraction] (0..1) of the pattern and plays that frame now.
   /// The loop timing restarts from here.
   void seek(double fraction) {
     final p = _pattern;
     if (p == null) return;
-    _timer?.cancel();
-    _index = (fraction.clamp(0.0, 1.0) * (p.frames.length - 1)).round();
-    _tick();
-    _timer = Timer.periodic(Duration(milliseconds: p.stepMs), (_) => _tick());
+    seekTo((fraction.clamp(0.0, 1.0) * (p.frames.length - 1)).round());
   }
 
-  void play(Pattern pattern) {
-    stop(silent: true);
-    if (pattern.frames.isEmpty) return;
-    _pattern = pattern;
-    _index = 0;
-    _tick();
-    _timer = Timer.periodic(Duration(milliseconds: pattern.stepMs), (_) => _tick());
+  /// Jumps to frame [frame]. While paused it only moves the position.
+  void seekTo(int frame) {
+    final p = _pattern;
+    if (p == null) return;
+    _index = frame.clamp(0, p.frames.length - 1);
+    _position = _index;
+    if (_paused) return;
+    _timer?.cancel();
+    _timer = null;
+    _run();
+  }
+
+  /// Holds the position and sets every channel to 0.
+  void pause() {
+    final p = _pattern;
+    if (p == null || _paused) return;
+    _paused = true;
+    _timer?.cancel();
+    _timer = null;
+    _index = _position;
+    onFrame({for (final f in p.functions) f: 0});
+  }
+
+  void resume() {
+    if (_pattern == null || !_paused) return;
+    _paused = false;
+    _run();
+  }
+
+  void setSpeed(double value) {
+    _speed = value.clamp(0.25, 4.0);
+    if (_timer != null) {
+      _timer!.cancel();
+      _timer = Timer.periodic(_period, (_) => _tick());
+    }
   }
 
   void _tick() {
-    final p = _pattern!;
+    final p = _pattern;
+    if (p == null) return;
+    if (_index >= p.frames.length) {
+      if (!loop) {
+        stop();
+        onEnd?.call();
+        return;
+      }
+      _index = 0;
+    }
     _position = _index;
     onFrame(p.frameAt(_index));
-    _index = (_index + 1) % p.frames.length;
+    _index++;
   }
 
   void stop({bool silent = false}) {
     _timer?.cancel();
     _timer = null;
     _pattern = null;
+    _paused = false;
     if (!silent) onFrame(const {});
   }
 }

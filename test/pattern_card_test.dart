@@ -68,7 +68,7 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     final manager = ToyManager(ble: _FakeBle());
     manager.toys.add(
-      ToyConnection(_FakeBle(), id: 'x', advertisedName: 'LVS-Z1')..debugMarkReady(const DeviceTypeInfo('Z', 1, null)),
+      ToyConnection(_FakeBle(), id: 'x', advertisedName: 'LVS-Z1')..debugMarkReady(const DeviceTypeInfo('L', 1, null)),
     );
     final store = PatternStore();
     await tester.runAsync(store.load);
@@ -87,20 +87,22 @@ void main() {
     );
     await tester.pump();
 
-    // Filter the library to Hush (the connected toy), then check the card tags.
-    await tester.tap(find.textContaining('Hush ('));
+    // Filter the library to Ambi (the connected toy), then check the card tags.
+    await tester.tap(find.textContaining('Ambi ('));
     await tester.pump();
-    expect(find.text('HUSH'), findsWidgets);
-    final tag = tester.widget<MetaTag>(find.widgetWithText(MetaTag, 'HUSH').first);
-    expect(tag.highlight, isNotNull, reason: 'a connected Hush is highlighted');
+    expect(find.text('AMBI'), findsWidgets);
+    final tag = tester.widget<MetaTag>(find.widgetWithText(MetaTag, 'AMBI').first);
+    expect(tag.highlight, isNotNull, reason: 'a connected Ambi is highlighted');
     expect(find.text('100ms'), findsWidgets);
     expect(find.byType(PatternPreviewBars), findsWidgets);
     expect(find.byType(Slider), findsNothing);
 
-    // Play the first built-in pattern ("Pulse", 20 steps of 100 ms = 0:02).
-    final pulse = store.builtIn.first;
+    // Play a built-in pattern whose name the Lovense defaults don't share.
+    final pulse = store.builtIn.firstWhere((p) => p.name == 'Staircase');
     // The page has two scrollables (cards and filter chips); scroll the cards.
     await tester.scrollUntilVisible(find.text(pulse.name), 300, scrollable: find.byType(Scrollable).first);
+    await tester.ensureVisible(find.text(pulse.name));
+    await tester.pumpAndSettle();
     await tester.tap(find.text(pulse.name));
     await tester.pump();
     expect(manager.player.current, same(pulse));
@@ -116,5 +118,55 @@ void main() {
     manager.player.stop(silent: true);
     // Let the toy's final "all motors 0" write go out before the test ends.
     await tester.pump(const Duration(milliseconds: 100));
+  });
+
+  testWidgets('My toys offers toys from imported patterns (Hush, Domi)', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final manager = ToyManager(ble: _FakeBle());
+    final store = PatternStore();
+    await tester.runAsync(store.load);
+    Pattern imp(String name, String toy) => Pattern.channels(
+      name: name,
+      functions: const ['v'],
+      frames: const [
+        [3],
+        [9],
+      ],
+      source: PatternSource.imported,
+      toy: toy,
+    );
+    await tester.runAsync(
+      () => store.importPatterns([imp('Rough hush training', 'Hush'), imp('Come alive', 'Hush'), imp('Clit', 'Domi')]),
+    );
+
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          ChangeNotifierProvider.value(value: manager),
+          ChangeNotifierProvider.value(value: store),
+        ],
+        child: MaterialApp(
+          theme: MotorControlTheme.dark(),
+          home: const Scaffold(body: PatternsPage()),
+        ),
+      ),
+    );
+    await tester.pump();
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pump();
+    await tester.ensureVisible(find.text('My toys'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('My toys'));
+    await tester.pumpAndSettle();
+    expect(find.text('Hush (2)'), findsOneWidget);
+    expect(find.text('Domi (1)'), findsOneWidget);
+    expect(find.text('Lush'), findsOneWidget, reason: 'every Lovense toy, even without patterns');
+
+    await tester.tap(find.text('Domi (1)'));
+    await tester.pumpAndSettle();
+    expect(store.myToys, {'domi'});
+    expect(store.visibleImported.map((p) => p.name), ['Clit']);
   });
 }

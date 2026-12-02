@@ -54,3 +54,20 @@ app.*.map.json
 /lovense_patterns/
 /*.py
 /*.json
+# Build-time secrets (Lovense developer token, relay URL). Keep them outside the repo;
+# these patterns stop a stray copy being committed.
+dart_defines*.json
+*.dart_defines.json
+# …except the example, which holds only placeholders.
+!dart_defines.example.json
+
+# Copies of the Lovense Remote app's data (account email, toys, patterns): private, never commit.
+lovense_data/
+lovense_data.tar
+lovense_patterns.json
+/t/
+/android/build/
+
+# Firebase config files: kept out of git (the app reads its IDs from dart_defines.json).
+google-services.json
+GoogleService-Info.plist

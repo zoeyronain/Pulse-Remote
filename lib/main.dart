@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 
 import 'background/keep_alive.dart';
 import 'ble/toy_manager.dart';
+import 'config/cloud_config.dart';
 import 'partner/partner_link.dart';
 import 'patterns/pattern_store.dart';
 import 'remote/remote_session.dart';
@@ -20,7 +21,7 @@ void main() {
   runApp(
     MultiProvider(
       providers: [
-        ChangeNotifierProvider(create: (_) => RemoteSession()..load()),
+        ChangeNotifierProvider(create: (_) => RemoteSession()..load(), lazy: false),
         ChangeNotifierProvider(create: (c) => ToyManager()..attachRemote(c.read<RemoteSession>())),
         ChangeNotifierProvider(
           create: (c) {
@@ -36,7 +37,7 @@ void main() {
         ChangeNotifierProvider(create: (_) => PatternStore()..load()),
         ChangeNotifierProvider(create: (_) => ThemeController()..load()),
       ],
-      child: const PulseRemoteApp(),
+      child: const _CloudDefaultsLoader(child: PulseRemoteApp()),
     ),
   );
 }
@@ -55,7 +56,7 @@ class PulseRemoteApp extends StatelessWidget {
       debugShowCheckedModeBanner: false,
       theme: themes.light,
       darkTheme: themes.dark,
-      themeMode: ThemeMode.dark,
+      themeMode: themes.themeMode,
       home: const HomeShell(),
       // Marks the test install so it's never mistaken for the real one.
       builder: isDevBuild
@@ -142,4 +143,31 @@ class _HomeShellState extends State<HomeShell> {
       ),
     );
   }
+}
+
+/// Loads defaults from Firebase Remote Config once the app is up, and passes
+/// them (and later updates) to remote play and partner play.
+class _CloudDefaultsLoader extends StatefulWidget {
+  const _CloudDefaultsLoader({required this.child});
+  final Widget child;
+
+  @override
+  State<_CloudDefaultsLoader> createState() => _CloudDefaultsLoaderState();
+}
+
+class _CloudDefaultsLoaderState extends State<_CloudDefaultsLoader> {
+  @override
+  void initState() {
+    super.initState();
+    final remote = context.read<RemoteSession>();
+    final link = context.read<PartnerLink>();
+    CloudConfig.start((d) {
+      if (!mounted) return;
+      remote.applyCloudDefaults(token: d.lovenseToken, websiteName: d.lovenseWebsiteName);
+      link.applyCloudRelay(d.relayUrl);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }

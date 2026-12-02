@@ -5,6 +5,7 @@ import '../ble/motor_modulation.dart';
 import '../ble/toy_connection.dart';
 import 'motor_actions.dart';
 import 'motor_channel_card.dart';
+import 'battery_badge.dart';
 import 'motor_control_theme.dart';
 
 /// Opens [MotorDashboardScreen] for [toy].
@@ -42,15 +43,10 @@ class MotorDashboardScreen extends StatelessWidget {
             title: Text(toy.displayName),
             actions: [
               // 1. Live battery status badge
-              if (toy.battery != null)
-                Padding(
-                  padding: const EdgeInsets.only(right: 8),
-                  child: _BatteryStatusBadge(
-                    percent: toy.battery!,
-                    isConnected: isConnected,
-                    onTap: isConnected ? toy.refreshBattery : null,
-                  ),
-                ),
+              Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: BatteryBadge(toy: toy),
+              ),
 
               // 2. Live connection status badge
               Padding(
@@ -239,64 +235,6 @@ class _ConnectionStatusBadge extends StatelessWidget {
             style: TextStyle(color: badgeColor, fontSize: 12, fontWeight: FontWeight.w600),
           ),
         ],
-      ),
-    );
-  }
-}
-
-class _BatteryStatusBadge extends StatelessWidget {
-  const _BatteryStatusBadge({required this.percent, required this.isConnected, this.onTap});
-
-  final int percent;
-  final bool isConnected;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final statusColors = HardwareStatusTheme.of(context);
-    final Color color;
-    final IconData icon;
-
-    if (!isConnected) {
-      color = statusColors.disconnected;
-      icon = Icons.battery_unknown;
-    } else if (percent <= 20) {
-      color = statusColors.emergencyStop;
-      icon = Icons.battery_alert;
-    } else if (percent <= 50) {
-      color = statusColors.scanning;
-      icon = Icons.battery_3_bar;
-    } else {
-      color = statusColors.connected;
-      icon = Icons.battery_full;
-    }
-
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(20),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-        decoration: BoxDecoration(
-          color: color.withValues(alpha: 0.14),
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: color.withValues(alpha: 0.45)),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 15, color: color),
-            const SizedBox(width: 4),
-            Text(
-              '$percent%',
-              style: TextStyle(
-                color: color,
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-                fontFeatures: const [FontFeature.tabularFigures()],
-              ),
-            ),
-          ],
-        ),
       ),
     );
   }

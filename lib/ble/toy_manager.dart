@@ -6,6 +6,7 @@ import 'package:flutter_reactive_ble/flutter_reactive_ble.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import '../patterns/pattern.dart';
+import '../patterns/pattern_transport.dart';
 import '../patterns/playback_history.dart';
 import '../protocol/lovense_protocol.dart';
 import '../remote/remote_session.dart';
@@ -19,7 +20,7 @@ class ToyManager extends ChangeNotifier {
       bleStatus = s;
       notifyListeners();
     });
-    player = PatternPlayer(_playFrame);
+    player = PatternPlayer(_playFrame, onEnd: _patternEnded);
   }
 
   final FlutterReactiveBle ble;
@@ -52,6 +53,9 @@ class ToyManager extends ChangeNotifier {
   /// Remote toys (Lovense remote play, a partner's Pulse Remote).
   List<RemoteTarget> get remotes => List.unmodifiable(_remotes);
   final List<RemoteTarget> _remotes = [];
+
+  /// Remotes playing the current pattern on their own (see [RemoteTarget.startPattern]).
+  final Set<RemoteTarget> _patternRemotes = {};
 
   /// Adds a remote target; its changes refresh anything watching this manager.
   void attachRemote(RemoteTarget target) {
@@ -185,11 +189,11 @@ class ToyManager extends ChangeNotifier {
     final playing = player.current;
     if (frame.isEmpty || playing == null) {
       history.clear();
-    } else {
+    } else if (!player.isPaused) {
       history.record(playing, player.position);
     }
     for (final r in _remotes) {
-      r.applyFrame(frame);
+      if (!_patternRemotes.contains(r)) r.applyFrame(frame);
     }
     for (final t in targetToys) {
       t
@@ -199,27 +203,96 @@ class ToyManager extends ChangeNotifier {
   }
 
   void drive(double fraction) {
-    if (player.isPlaying) stopPattern();
+    if (player.current != null) stopPattern();
     _driveTargets(fraction);
   }
 
-  void playPattern(Pattern p) {
-    player.play(p);
+  /// Plays [p] on the target toys and on remotes that follow controls, from
+  /// frame [position].
+  void playPattern(Pattern p, {int position = 0}) {
+    _endRemotePatterns();
+    for (final r in _remotes) {
+      if (r.canControl && r.followControls && r.startPattern(p, position, speed: player.speed, loop: player.loop)) {
+        _patternRemotes.add(r);
+      }
+    }
+    player.play(p, start: position);
     notifyListeners();
   }
 
   /// Jumps the playing pattern to [fraction] (0..1).
-  void seekPattern(double fraction) => player.seek(fraction);
+  void seekPattern(double fraction) {
+    final p = player.current;
+    if (p == null) return;
+    seekPatternTo((fraction.clamp(0.0, 1.0) * (p.frames.length - 1)).round());
+  }
+
+  /// Jumps the playing pattern to frame [frame].
+  void seekPatternTo(int frame) {
+    if (player.current == null) return;
+    player.seekTo(frame);
+    _controlRemotes(position: player.position);
+    notifyListeners();
+  }
+
+  void pausePattern() {
+    if (player.current == null || player.isPaused) return;
+    player.pause();
+    _controlRemotes(paused: true, position: player.position);
+    notifyListeners();
+  }
+
+  void resumePattern() {
+    if (!player.isPaused) return;
+    _controlRemotes(paused: false, position: player.position);
+    player.resume();
+    notifyListeners();
+  }
+
+  void setPatternLoop(bool value) {
+    player.loop = value;
+    if (player.current != null) _controlRemotes(loop: value);
+    notifyListeners();
+  }
+
+  void setPatternSpeed(double value) {
+    player.setSpeed(value);
+    if (player.current != null) _controlRemotes(speed: player.speed);
+    notifyListeners();
+  }
+
+  void _controlRemotes({int? position, bool? paused, double? speed, bool? loop}) {
+    for (final r in _patternRemotes) {
+      r.controlPattern(position: position, paused: paused, speed: speed, loop: loop);
+    }
+  }
+
+  /// The pattern reached its end with looping off.
+  void _patternEnded() {
+    _endRemotePatterns();
+    history.clear();
+    notifyListeners();
+  }
 
   void stopPattern() {
     player.stop();
+    _endRemotePatterns();
     history.clear();
     notifyListeners();
+  }
+
+  void _endRemotePatterns() {
+    final was = _patternRemotes.toList();
+    _patternRemotes.clear();
+    for (final r in was) {
+      r.endPattern();
+    }
   }
 
   /// Emergency stop: halts patterns and every toy.
   Future<void> stopAll() async {
     player.stop(silent: true);
+    _patternRemotes.clear(); // each remote's stopAll below stops its pattern too
     history.clear();
     for (final r in _remotes) {
       r.stopAll();
@@ -243,4 +316,58 @@ class ToyManager extends ChangeNotifier {
     }
     super.dispose();
   }
+}
+
+/// The Patterns tab's player (this phone's toys, plus remotes that follow
+/// controls) as a [PatternTransport] for the player screen.
+class ManagerPatternTransport implements PatternTransport {
+  ManagerPatternTransport(this.manager);
+  final ToyManager manager;
+  late final Listenable _changes = Listenable.merge([manager, manager.history]);
+
+  @override
+  void addListener(VoidCallback listener) => _changes.addListener(listener);
+  @override
+  void removeListener(VoidCallback listener) => _changes.removeListener(listener);
+
+  @override
+  String get label {
+    final names = [for (final t in manager.targetToys) t.displayName];
+    final remote = manager.remotes.any((r) => r.canControl && r.followControls);
+    if (names.isEmpty) return remote ? 'Remote toys' : 'No toys connected';
+    return '${names.join(', ')}${remote ? ' + remote toys' : ''}';
+  }
+
+  @override
+  Pattern? get pattern => manager.player.current;
+  @override
+  int get position => manager.player.position;
+  @override
+  bool get paused => manager.player.isPaused;
+  @override
+  bool get loop => manager.player.loop;
+  @override
+  double get speed => manager.player.speed;
+  @override
+  bool get canPlay => manager.canPlay;
+
+  @override
+  bool play(Pattern p) {
+    if (!canPlay) return false;
+    manager.playPattern(p);
+    return true;
+  }
+
+  @override
+  void pause() => manager.pausePattern();
+  @override
+  void resume() => manager.resumePattern();
+  @override
+  void seekTo(int frame) => manager.seekPatternTo(frame);
+  @override
+  void setLoop(bool value) => manager.setPatternLoop(value);
+  @override
+  void setSpeed(double value) => manager.setPatternSpeed(value);
+  @override
+  void stop() => manager.stopPattern();
 }

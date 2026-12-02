@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
 """Build the bundled pattern library from a Lovense export.
 
-Takes the patterns from NAMED (records with `label`, `toy`, `raw`) and adds
+See docs/build-bundled-library.md for step-by-step directions.
+
+Takes the patterns from NAMED (records with `raw`, optionally `label`,
+`name` and `toy`, e.g. the output of tool/extract_lovense_patterns.py) and adds
 the real `name` and `author` from SOURCES (records with `name`, `author`,
 `raw`, e.g. patterns_complete.json), matched on identical raw data. Patterns
 without a known name keep their label; the app names hash labels by device.
 
-Patterns whose header names no device (`T:` empty) get a best-guess `toy`:
+Patterns whose header names no device (`T:` empty) and that have no `toy`
+yet get a best-guess one:
 an air-pump channel (`p`) means the Max, the only toy with a pump; a name
 that mentions a known device (e.g. "edge my prostate") means that device.
 Others are left without one and show as "Any toy" in the app.
@@ -14,7 +18,11 @@ Others are left without one and show as "Any toy" in the app.
 Patterns made for a device listed in EXCLUDE (comma-separated, any case,
 e.g. "lush,nora 2") are left out.
 
-usage: tool/merge_pattern_names.py [--exclude EXCLUDE] NAMED OUT SOURCE [SOURCE...]
+With --defaults-only, only Lovense's own default patterns are kept: those
+whose data matches a SOURCE record by the author "system". Shared patterns
+you downloaded or added are left out.
+
+usage: tool/merge_pattern_names.py [--exclude EXCLUDE] [--defaults-only] NAMED OUT SOURCE [SOURCE...]
 """
 import json
 import re
@@ -45,18 +53,25 @@ def guess_device(rec):
     return ""
 
 
-def main(named_path, out_path, *source_paths, exclude=()):
+def main(named_path, out_path, *source_paths, exclude=(), defaults_only=False):
     names = {}
+    system = set()
     for path in source_paths:
         for rec in json.load(open(path, encoding="utf-8")):
             raw = (rec.get("raw") or "").strip()
             name = (rec.get("name") or "").strip()
+            if raw and (rec.get("author") or "").strip().lower() == "system":
+                system.add(raw)
             if raw and name and raw not in names:
                 names[raw] = (name, (rec.get("author") or "").strip())
 
     records = json.load(open(named_path, encoding="utf-8"))
     before = len(records)
     records = [r for r in records if device(r.get("raw") or "") not in exclude]
+    if defaults_only:
+        if not system:
+            sys.exit("--defaults-only: no SOURCE record has author \"system\"; give the wear.db export as a SOURCE.")
+        records = [r for r in records if (r.get("raw") or "").strip() in system]
     hits = 0
     for rec in records:
         known = names.get((rec.get("raw") or "").strip())
@@ -68,7 +83,7 @@ def main(named_path, out_path, *source_paths, exclude=()):
 
     guessed = 0
     for rec in records:
-        if not device(rec.get("raw") or ""):
+        if not device(rec.get("raw") or "") and not (rec.get("toy") or "").strip():
             rec["toy"] = guess_device(rec)
             guessed += bool(rec["toy"])
 
@@ -96,9 +111,16 @@ def main(named_path, out_path, *source_paths, exclude=()):
 if __name__ == "__main__":
     args = sys.argv[1:]
     exclude = set()
-    if args[:1] == ["--exclude"] and len(args) > 1:
-        exclude = {d.strip().lower() for d in args[1].split(",") if d.strip()}
-        args = args[2:]
+    defaults_only = False
+    while args[:1] and args[0].startswith("--"):
+        if args[0] == "--exclude" and len(args) > 1:
+            exclude = {d.strip().lower() for d in args[1].split(",") if d.strip()}
+            args = args[2:]
+        elif args[0] == "--defaults-only":
+            defaults_only = True
+            args = args[1:]
+        else:
+            sys.exit(__doc__)
     if len(args) < 3:
         sys.exit(__doc__)
-    main(*args, exclude=exclude)
+    main(*args, exclude=exclude, defaults_only=defaults_only)

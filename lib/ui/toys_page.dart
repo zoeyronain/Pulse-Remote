@@ -5,12 +5,14 @@ import 'package:provider/provider.dart';
 import '../main.dart' show isDevBuild;
 import '../ble/toy_connection.dart';
 import '../ble/toy_manager.dart';
+import 'battery_badge.dart';
+import 'changelog_page.dart';
 import 'motor_control_theme.dart';
+import 'appearance_page.dart';
 import 'ble_log_sheet.dart';
 import 'motor_dashboard_screen.dart';
 import 'partner_page.dart';
 import 'remote_page.dart';
-import 'theme_controller.dart';
 
 class ToysPage extends StatelessWidget {
   const ToysPage({super.key});
@@ -24,28 +26,15 @@ class ToysPage extends StatelessWidget {
         SliverAppBar.large(
           title: const Text('My toys'),
           actions: [
-            PopupMenuButton<AppTheme>(
-              tooltip: 'Theme',
+            IconButton(
+              tooltip: 'Appearance',
               icon: const Icon(Icons.palette_outlined),
-              onSelected: context.read<ThemeController>().select,
-              itemBuilder: (context) {
-                final current = context.read<ThemeController>().theme;
-                return [
-                  for (final t in AppTheme.values)
-                    CheckedPopupMenuItem(value: t, checked: t == current, child: Text(t.label)),
-                ];
-              },
+              onPressed: () => openAppearance(context),
             ),
             IconButton(
               tooltip: 'About',
               icon: const Icon(Icons.info_outline),
-              onPressed: () => showAboutDialog(
-                context: context,
-                applicationName: isDevBuild ? 'Pulse Remote Dev' : 'Pulse Remote',
-                applicationLegalese:
-                    'An independent app. Not made by, affiliated with, or endorsed by Lovense. '
-                    'Protocol details come from the open-source Buttplug project.',
-              ),
+              onPressed: () => showPulseAbout(context),
             ),
           ],
         ),
@@ -167,7 +156,10 @@ class _ToyCard extends StatelessWidget {
                       dimension: 24,
                       child: CircularProgressIndicator(strokeWidth: 3, color: HardwareStatusTheme.of(context).scanning),
                     ),
-                  if (toy.battery != null) _Battery(level: toy.battery!),
+                  if (toy.status == ToyStatus.ready || toy.battery != null) ...[
+                    const SizedBox(width: 8),
+                    BatteryBadge(toy: toy),
+                  ],
                 ],
               ),
               if (toy.info != null) ...[
@@ -215,23 +207,6 @@ class _ToyCard extends StatelessWidget {
         ),
       ),
     );
-  }
-}
-
-class _Battery extends StatelessWidget {
-  const _Battery({required this.level});
-  final int level;
-
-  @override
-  Widget build(BuildContext context) {
-    final icon = switch (level) {
-      >= 90 => Icons.battery_full,
-      >= 60 => Icons.battery_5_bar,
-      >= 40 => Icons.battery_4_bar,
-      >= 20 => Icons.battery_2_bar,
-      _ => Icons.battery_alert,
-    };
-    return Row(mainAxisSize: MainAxisSize.min, children: [Icon(icon), Text('$level%')]);
   }
 }
 
@@ -306,4 +281,32 @@ class _ScanSheet extends StatelessWidget {
       ),
     );
   }
+}
+
+/// The About panel: version, legal note, and the changelog.
+Future<void> showPulseAbout(BuildContext context) async {
+  String? version;
+  try {
+    version = changelogVersion(await loadChangelog());
+  } catch (_) {}
+  if (!context.mounted) return;
+  showAboutDialog(
+    context: context,
+    applicationName: isDevBuild ? 'Pulse Remote Dev' : 'Pulse Remote',
+    applicationVersion: version == null ? null : (isDevBuild ? '$version-dev' : version),
+    applicationLegalese:
+        'An independent app. Not made by, affiliated with, or endorsed by Lovense. '
+        'Protocol details come from the open-source Buttplug project.',
+    children: [
+      const SizedBox(height: 16),
+      Align(
+        alignment: Alignment.centerLeft,
+        child: OutlinedButton.icon(
+          onPressed: () => openChangelog(context),
+          icon: const Icon(Icons.history),
+          label: const Text('Changelog'),
+        ),
+      ),
+    ],
+  );
 }

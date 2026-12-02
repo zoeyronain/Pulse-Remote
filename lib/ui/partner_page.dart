@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import '../partner/partner_link.dart';
 import 'motor_channel_card.dart';
 import 'motor_control_theme.dart';
+import 'pattern_player_screen.dart';
 
 Future<void> openPartnerPage(BuildContext context) =>
     Navigator.of(context).push(MaterialPageRoute(builder: (_) => const PartnerPage()));
@@ -98,6 +99,7 @@ class PartnerPage extends StatelessWidget {
                 value: p.followControls,
                 onChanged: p.setFollowControls,
               ),
+              if (p.state == PartnerState.connected && p.toys.isNotEmpty) _PartnerPatternCard(link: p),
               if (p.state == PartnerState.connected && p.toys.isEmpty)
                 const Padding(padding: EdgeInsets.all(16), child: Text('Your partner has no toys connected yet.')),
               for (final t in p.toys) _PartnerToyCard(link: p, toy: t),
@@ -202,9 +204,21 @@ class _RelayFormState extends State<_RelayForm> {
         onSubmitted: (_) => _save(),
       ),
       const SizedBox(height: 12),
-      Align(
-        alignment: Alignment.centerRight,
-        child: FilledButton(onPressed: _save, child: const Text('Save')),
+      Row(
+        children: [
+          if (widget.link.hasSavedRelay && widget.link.hasDefaultRelay)
+            TextButton(
+              onPressed: () async {
+                await widget.link.resetRelayUrl();
+                if (!mounted) return;
+                _url.text = widget.link.relayUrl;
+                widget.onDone?.call();
+              },
+              child: const Text('Use default'),
+            ),
+          const Spacer(),
+          FilledButton(onPressed: _save, child: const Text('Save')),
+        ],
       ),
     ],
   );
@@ -331,6 +345,16 @@ class _HostCard extends StatelessWidget {
               'sharing. If the link goes quiet for 6 seconds, your toys stop.',
               style: theme.textTheme.bodySmall,
             ),
+            if (link.partnerPattern case final pattern?) ...[
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  const Icon(Icons.queue_music, size: 20),
+                  const SizedBox(width: 8),
+                  Expanded(child: Text('Your partner is playing "${pattern.name}"')),
+                ],
+              ),
+            ],
             const Divider(height: 24),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
@@ -381,6 +405,29 @@ class _PartnerToyCard extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// Controller: play one of your patterns on the partner's toys.
+class _PartnerPatternCard extends StatelessWidget {
+  const _PartnerPatternCard({required this.link});
+  final PartnerLink link;
+
+  @override
+  Widget build(BuildContext context) {
+    final following = link.sentPattern != null && link.partnerPlayer.pattern == null ? link.sentPattern : null;
+    return PatternPlayerCard(
+      transport: link.partnerPlayer,
+      description: link.partnerPlaysPatterns
+          ? 'Sent once and played on their phone, so it stays smooth on a slow connection. Plays on their toys only. '
+                'Patterns from the Patterns tab also reach them while "Follow touch pad and patterns" is on.'
+          : 'Patterns from the Patterns tab reach them step by step while "Follow touch pad and patterns" is on.',
+      note: !link.partnerPlaysPatterns
+          ? 'Your partner\'s Pulse Remote needs updating to play whole patterns.'
+          : following != null
+          ? 'Following the Patterns tab: "${following.name}".'
+          : null,
     );
   }
 }

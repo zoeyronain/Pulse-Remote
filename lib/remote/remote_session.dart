@@ -6,6 +6,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../patterns/pattern.dart';
+import '../patterns/pattern_transport.dart';
 import '../protocol/lovense_protocol.dart';
 import 'lovense_cloud.dart';
 import 'remote_target.dart';
@@ -56,10 +58,53 @@ class RemoteToy {
 /// Remote play through Lovense's Standard Socket API: your partner scans a QR
 /// code in Lovense Remote, then this app drives their toys over the internet.
 class RemoteSession extends ChangeNotifier implements RemoteTarget {
-  RemoteSession({JsonPoster? poster, TextSocketConnector? connector, FlutterSecureStorage? secureStorage})
-    : _post = poster ?? postJson,
-      _connector = connector ?? connectWebSocket,
-      _secure = secureStorage ?? const FlutterSecureStorage();
+  RemoteSession({
+    JsonPoster? poster,
+    TextSocketConnector? connector,
+    FlutterSecureStorage? secureStorage,
+    String builtInToken = defaultDeveloperToken,
+    String builtInWebsiteName = defaultWebsiteName,
+  }) : _post = poster ?? postJson,
+       _connector = connector ?? connectWebSocket,
+       _secure = secureStorage ?? const FlutterSecureStorage(),
+       _buildToken = builtInToken.trim(),
+       _buildWebsiteName = builtInWebsiteName.trim();
+
+  /// Developer token and Website Name built into this app, if any. Set them
+  /// at build time (kept out of the source):
+  ///   --dart-define=LOVENSE_DEVELOPER_TOKEN=… --dart-define=LOVENSE_WEBSITE_NAME=…
+  /// or in a --dart-define-from-file JSON. Ones saved in the app win.
+  static const defaultDeveloperToken = String.fromEnvironment('LOVENSE_DEVELOPER_TOKEN');
+  static const defaultWebsiteName = String.fromEnvironment('LOVENSE_WEBSITE_NAME');
+
+  final String _buildToken;
+  final String _buildWebsiteName;
+  String _cloudToken = '';
+  String _cloudWebsiteName = '';
+
+  /// Defaults: Firebase Remote Config's when set, else the build's.
+  String get _builtInToken => _cloudToken.isNotEmpty ? _cloudToken : _buildToken;
+  String get _builtInWebsiteName => _cloudWebsiteName.isNotEmpty ? _cloudWebsiteName : _buildWebsiteName;
+
+  /// Where the default token comes from: 'Firebase', 'build' or null.
+  String? get defaultSource => _cloudToken.isNotEmpty || _cloudWebsiteName.isNotEmpty
+      ? 'Firebase'
+      : _buildToken.isNotEmpty || _buildWebsiteName.isNotEmpty
+      ? 'build'
+      : null;
+
+  /// Takes the token and Website Name from Firebase Remote Config. Settings
+  /// saved in the app still win; empty values fall back to the build's.
+  void applyCloudDefaults({required String token, required String websiteName}) {
+    final t = token.trim(), w = websiteName.trim();
+    if (t == _cloudToken && w == _cloudWebsiteName) return;
+    _cloudToken = t;
+    _cloudWebsiteName = w;
+    if (!hasSavedWebsiteName) platform = _builtInWebsiteName.isEmpty ? null : _builtInWebsiteName;
+    if (state == RemoteState.notSetUp && isSetUp) state = RemoteState.idle;
+    if (state == RemoteState.idle && !isSetUp) state = RemoteState.notSetUp;
+    _notify();
+  }
 
   final JsonPoster _post;
   final TextSocketConnector _connector;
@@ -84,7 +129,20 @@ class RemoteSession extends ChangeNotifier implements RemoteTarget {
   RemoteState state = RemoteState.notSetUp;
   String? error;
   String? platform;
-  bool hasToken = false;
+
+  /// A token saved in the app (rather than the built-in one).
+  bool hasSavedToken = false;
+
+  /// A Website Name saved in the app (rather than the built-in one).
+  bool hasSavedWebsiteName = false;
+
+  /// Whether there's a token to use: saved, or built in.
+  bool get hasToken => hasSavedToken || _builtInToken.isNotEmpty;
+
+  bool get hasBuiltInSettings => _builtInToken.isNotEmpty || _builtInWebsiteName.isNotEmpty;
+
+  /// True when the built-in token is the one in use.
+  bool get usingBuiltInToken => !hasSavedToken && _builtInToken.isNotEmpty;
 
   /// When on, the touch pad, patterns and Stop all also drive remote toys.
   @override
@@ -128,10 +186,21 @@ class RemoteSession extends ChangeNotifier implements RemoteTarget {
   @override
   bool get canControl => state == RemoteState.linked && toys.any((t) => t.connected);
 
+  /// Plays patterns on the remote toys only (the Remote play screen's player).
+  late final OwnPatternTransport patternPlayer = _RemotePatternTransport(this);
+
+  void _playerFrame(Map<String, int> frame) {
+    for (final t in toys) {
+      _setLevels(t, frame.isEmpty ? List.filled(t.levels.length, 0) : mapPatternFrame(t.model, frame));
+    }
+  }
+
   Future<void> load() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      platform = prefs.getString(_platformKey);
+      final saved = prefs.getString(_platformKey);
+      hasSavedWebsiteName = saved?.isNotEmpty ?? false;
+      platform = hasSavedWebsiteName ? saved : (_builtInWebsiteName.isEmpty ? null : _builtInWebsiteName);
       followControls = prefs.getBool(_followKey) ?? true;
       _uid = prefs.getString(_uidKey);
       if (_uid == null) {
@@ -139,7 +208,7 @@ class RemoteSession extends ChangeNotifier implements RemoteTarget {
         _uid = 'pulse-${List.generate(12, (_) => r.nextInt(16).toRadixString(16)).join()}';
         await prefs.setString(_uidKey, _uid!);
       }
-      hasToken = (await _secure.read(key: _tokenKey))?.isNotEmpty ?? false;
+      hasSavedToken = (await _secure.read(key: _tokenKey))?.isNotEmpty ?? false;
     } catch (e) {
       debugPrint('remote settings not loaded: $e');
     }
@@ -152,24 +221,31 @@ class RemoteSession extends ChangeNotifier implements RemoteTarget {
   Future<void> saveSettings({String? developerToken, required String websiteName}) async {
     final prefs = await SharedPreferences.getInstance();
     platform = websiteName.trim();
-    await prefs.setString(_platformKey, platform!);
+    hasSavedWebsiteName = platform!.isNotEmpty && platform != _builtInWebsiteName;
+    if (hasSavedWebsiteName) {
+      await prefs.setString(_platformKey, platform!);
+    } else {
+      await prefs.remove(_platformKey);
+    }
     final token = developerToken?.trim();
     if (token != null && token.isNotEmpty) {
       await _secure.write(key: _tokenKey, value: token);
-      hasToken = true;
+      hasSavedToken = true;
     }
     if (state == RemoteState.notSetUp && isSetUp) state = RemoteState.idle;
     _notify();
   }
 
-  /// Deletes the saved token and Website Name, and disconnects.
+  /// Deletes the saved token and Website Name, and disconnects. Built-in
+  /// ones (if this build has them) are used again.
   Future<void> forgetSettings() async {
     await disconnect();
     await _secure.delete(key: _tokenKey);
     (await SharedPreferences.getInstance()).remove(_platformKey);
-    hasToken = false;
-    platform = null;
-    state = RemoteState.notSetUp;
+    hasSavedToken = false;
+    hasSavedWebsiteName = false;
+    platform = _builtInWebsiteName.isEmpty ? null : _builtInWebsiteName;
+    state = isSetUp ? RemoteState.idle : RemoteState.notSetUp;
     _notify();
   }
 
@@ -187,8 +263,9 @@ class RemoteSession extends ChangeNotifier implements RemoteTarget {
     error = null;
     _notify();
     try {
-      final devToken = await _secure.read(key: _tokenKey);
-      if (devToken == null || devToken.isEmpty) throw const LovenseCloudException('No developer token saved');
+      final saved = await _secure.read(key: _tokenKey);
+      final devToken = saved != null && saved.isNotEmpty ? saved : _builtInToken;
+      if (devToken.isEmpty) throw const LovenseCloudException('No developer token saved');
       final auth = await fetchAuthToken(
         _post,
         developerToken: devToken,
@@ -227,6 +304,7 @@ class RemoteSession extends ChangeNotifier implements RemoteTarget {
   }
 
   Future<void> disconnect() async {
+    patternPlayer.halt();
     _reconnectTimer?.cancel();
     reconnecting = false;
     if (_client?.isConnected ?? false) {
@@ -250,6 +328,7 @@ class RemoteSession extends ChangeNotifier implements RemoteTarget {
   void setPercent(String toyId, int index, int percent) {
     final t = _toy(toyId);
     if (t == null || index >= t.levels.length) return;
+    patternPlayer.halt(); // a slider takes over from the pattern
     final next = List.of(t.levels)..[index] = (percent.clamp(0, 100) * t.model.outputs[index].max / 100).round();
     _setLevels(t, next);
   }
@@ -258,6 +337,7 @@ class RemoteSession extends ChangeNotifier implements RemoteTarget {
   @override
   void drive(double fraction) {
     if (!followControls) return;
+    patternPlayer.halt();
     for (final t in toys) {
       _setLevels(t, [for (final o in t.model.outputs) (fraction.clamp(0.0, 1.0) * o.max).round()]);
     }
@@ -266,7 +346,8 @@ class RemoteSession extends ChangeNotifier implements RemoteTarget {
   /// Applies a pattern frame to every remote toy; an empty frame stops them.
   @override
   void applyFrame(Map<String, int> frame) {
-    if (!followControls) return;
+    // Its own player has the toys while it plays.
+    if (!followControls || patternPlayer.pattern != null) return;
     for (final t in toys) {
       _setLevels(t, frame.isEmpty ? List.filled(t.levels.length, 0) : mapPatternFrame(t.model, frame));
     }
@@ -274,7 +355,17 @@ class RemoteSession extends ChangeNotifier implements RemoteTarget {
 
   /// Stops every remote toy right away.
   @override
+  bool startPattern(Pattern pattern, int position, {double speed = 1, bool loop = true}) => false; // Lovense remote play gets frames
+
+  @override
+  void controlPattern({int? position, bool? paused, double? speed, bool? loop}) {}
+
+  @override
+  void endPattern() {}
+
+  @override
   void stopAll() {
+    patternPlayer.halt();
     for (final t in toys) {
       t.levels = List.filled(t.levels.length, 0);
       _dirty.add(t.id);
@@ -457,8 +548,17 @@ class RemoteSession extends ChangeNotifier implements RemoteTarget {
   @override
   void dispose() {
     _disposed = true;
+    patternPlayer.dispose();
     _reconnectTimer?.cancel();
     _teardown();
     super.dispose();
   }
+}
+
+class _RemotePatternTransport extends OwnPatternTransport {
+  _RemotePatternTransport(this._session) : super(label: 'Remote play toys', output: _session._playerFrame);
+  final RemoteSession _session;
+
+  @override
+  bool get canPlay => _session.canControl;
 }

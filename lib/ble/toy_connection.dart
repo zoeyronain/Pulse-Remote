@@ -27,6 +27,9 @@ class ToyConnection extends ChangeNotifier {
   DeviceTypeInfo? info;
   int? battery;
 
+  /// True while a battery check is waiting for the toy's answer.
+  bool batteryChecking = false;
+
   /// Levels the user asked for, one per output.
   List<int> levels = const [];
 
@@ -106,7 +109,7 @@ class ToyConnection extends ChangeNotifier {
       status = ToyStatus.ready;
       _notify();
       unawaited(_loadMotorNames());
-      unawaited(refreshBattery());
+      unawaited(refreshBattery(attempts: 3));
       _batteryTimer?.cancel();
       _batteryTimer = Timer.periodic(const Duration(seconds: 60), (_) => refreshBattery());
       _endReconnect();
@@ -260,12 +263,22 @@ class ToyConnection extends ChangeNotifier {
     return DeviceTypeInfo.fromAdvertisedName(advertisedName) ?? const DeviceTypeInfo('?', 0, null);
   }
 
-  Future<void> refreshBattery() async {
-    if (status != ToyStatus.ready) return;
-    final reply = await _request(CommandEncoder.battery, accepts: (r) => parseBattery(r) != null);
-    final level = reply == null ? null : parseBattery(reply);
-    if (level != null) {
-      battery = level;
+  /// Asks the toy for its battery level, up to [attempts] times.
+  Future<void> refreshBattery({int attempts = 1}) async {
+    if (status != ToyStatus.ready || batteryChecking) return;
+    batteryChecking = true;
+    _notify();
+    try {
+      for (var i = 0; i < attempts && status == ToyStatus.ready; i++) {
+        final reply = await _request(CommandEncoder.battery, accepts: (r) => parseBattery(r) != null);
+        final level = reply == null ? null : parseBattery(reply);
+        if (level != null) {
+          battery = level;
+          return;
+        }
+      }
+    } finally {
+      batteryChecking = false;
       _notify();
     }
   }

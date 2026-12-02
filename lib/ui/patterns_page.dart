@@ -10,7 +10,9 @@ import '../patterns/playback_history.dart';
 import '../patterns/pattern_store.dart';
 import 'control_page.dart';
 import 'live_pattern_graph.dart';
+import 'lovense_app_import_page.dart';
 import 'motor_control_theme.dart';
+import 'pattern_player_screen.dart';
 import 'pattern_preview.dart';
 import 'touch_pad.dart';
 
@@ -33,8 +35,9 @@ class _PatternsPageState extends State<PatternsPage> {
     final connected = {for (final t in manager.readyToys) t.model.name.toLowerCase()};
 
     // Library devices with counts, connected toys first, then most patterns.
+    final shown = store.visibleLibrary;
     final counts = <String, int>{};
-    for (final p in store.library) {
+    for (final p in shown) {
       counts.update(p.toy ?? '', (n) => n + 1, ifAbsent: () => 1);
     }
     final devices = counts.keys.toList()
@@ -45,9 +48,9 @@ class _PatternsPageState extends State<PatternsPage> {
         if (a.isEmpty != b.isEmpty) return a.isEmpty ? 1 : -1;
         return counts[b]!.compareTo(counts[a]!);
       });
-    final library = _toyFilter == null
-        ? store.library
-        : store.library.where((p) => (p.toy ?? '') == _toyFilter).toList();
+    // A chip for a toy that's no longer shown falls back to all.
+    final filter = counts.containsKey(_toyFilter) ? _toyFilter : null;
+    final library = filter == null ? shown : shown.where((p) => (p.toy ?? '') == filter).toList();
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
@@ -55,10 +58,28 @@ class _PatternsPageState extends State<PatternsPage> {
         Row(
           children: [
             Expanded(child: Text('Patterns', style: Theme.of(context).textTheme.headlineMedium)),
-            IconButton(
+            PopupMenuButton<void Function(BuildContext)>(
               tooltip: 'Import patterns',
               icon: const Icon(Icons.file_download_outlined),
-              onPressed: () => importPatterns(context),
+              onSelected: (action) => action(context),
+              itemBuilder: (_) => const [
+                PopupMenuItem(
+                  value: openLovenseAppImport,
+                  child: ListTile(
+                    leading: Icon(Icons.phone_android),
+                    title: Text('From Lovense app'),
+                    subtitle: Text('Saved patterns, with names'),
+                  ),
+                ),
+                PopupMenuItem(
+                  value: importPatterns,
+                  child: ListTile(
+                    leading: Icon(Icons.description_outlined),
+                    title: Text('From files'),
+                    subtitle: Text('Pattern files or a JSON export'),
+                  ),
+                ),
+              ],
             ),
             FilledButton.tonalIcon(
               onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const RecordPatternPage())),
@@ -67,6 +88,8 @@ class _PatternsPageState extends State<PatternsPage> {
             ),
           ],
         ),
+        const SizedBox(height: 8),
+        _MyToysBar(store: store),
         const SizedBox(height: 8),
         if (!manager.canPlay)
           const Padding(
@@ -82,10 +105,10 @@ class _PatternsPageState extends State<PatternsPage> {
         ],
         if (store.imported.isNotEmpty) ...[
           _Header(
-            'Imported (${store.imported.length})',
+            'Imported (${store.visibleImported.length})',
             action: TextButton(onPressed: () => _confirmRemoveImported(context), child: const Text('Remove all')),
           ),
-          for (final p in store.imported) _PatternTile(pattern: p, playing: identical(p, playing)),
+          for (final p in store.visibleImported) _PatternTile(pattern: p, playing: identical(p, playing)),
         ],
         if (store.library.isNotEmpty) ...[
           _Header('Lovense library (${library.length})'),
@@ -101,8 +124,8 @@ class _PatternsPageState extends State<PatternsPage> {
                       avatar: d != null && connected.contains(d.toLowerCase())
                           ? Icon(Icons.bluetooth_connected, size: 18, color: HardwareStatusTheme.of(context).connected)
                           : null,
-                      label: Text(d == null ? 'All devices' : '${d.isEmpty ? 'Any toy' : d} (${counts[d]})'),
-                      selected: _toyFilter == d,
+                      label: Text(d == null ? 'All' : '${d.isEmpty ? 'Any toy' : d} (${counts[d]})'),
+                      selected: filter == d,
                       onSelected: (_) => setState(() => _toyFilter = d),
                     ),
                   ),
@@ -240,6 +263,11 @@ class NowPlayingCard extends StatelessWidget {
                           ),
                         ],
                       ),
+                    ),
+                    IconButton(
+                      tooltip: 'Open player',
+                      icon: const Icon(Icons.open_in_full),
+                      onPressed: () => openPatternPlayer(context, ManagerPatternTransport(context.read<ToyManager>())),
                     ),
                     IconButton.filledTonal(tooltip: 'Stop pattern', icon: const Icon(Icons.stop), onPressed: onStop),
                   ],
@@ -623,6 +651,129 @@ class _RecordPatternPageState extends State<RecordPatternPage> {
               onPressed: _toggle,
               icon: Icon(recording ? Icons.stop : Icons.fiber_manual_record),
               label: Text(recording ? 'Stop recording' : (_steps.isEmpty ? 'Record' : 'Record again')),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Lets you pick which toys' library patterns to show.
+/// The My toys button and what it's filtering, at the top of the page.
+class _MyToysBar extends StatelessWidget {
+  const _MyToysBar({required this.store});
+  final PatternStore store;
+
+  @override
+  Widget build(BuildContext context) {
+    final picked = store.toys.where((t) => store.myToys.contains(t.toLowerCase())).toList();
+    final hidden =
+        store.library.length - store.visibleLibrary.length + store.imported.length - store.visibleImported.length;
+    return Row(
+      children: [
+        OutlinedButton.icon(
+          onPressed: () => showMyToysSheet(context),
+          icon: const Icon(Icons.tune, size: 18),
+          label: Text(picked.isEmpty ? 'My toys' : 'My toys (${picked.length})'),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Text(
+            picked.isEmpty
+                ? 'Showing patterns for every toy.'
+                : 'Showing ${picked.join(', ')}${store.includeAnyToy ? ' and any-toy patterns' : ''}'
+                      '${hidden > 0 ? ' · $hidden hidden' : ''}.',
+            style: Theme.of(context).textTheme.bodySmall,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+Future<void> showMyToysSheet(BuildContext context) => showModalBottomSheet(
+  context: context,
+  isScrollControlled: true,
+  showDragHandle: true,
+  builder: (_) => const _MyToysSheet(),
+);
+
+class _MyToysSheet extends StatefulWidget {
+  const _MyToysSheet();
+
+  @override
+  State<_MyToysSheet> createState() => _MyToysSheetState();
+}
+
+class _MyToysSheetState extends State<_MyToysSheet> {
+  late final PatternStore _store = context.read<PatternStore>();
+  late final Set<String> _picked = {..._store.myToys};
+  late bool _any = _store.includeAnyToy;
+
+  void _save() => _store.setMyToys(_picked, includeAny: _any);
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final counts = _store.toyCounts;
+    return SafeArea(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text('My toys', style: theme.textTheme.titleLarge),
+            const SizedBox(height: 4),
+            Text(
+              'The Lovense library and imported patterns only show the toys you pick. Your own recordings always '
+              'show. Pick none to show every toy. The number is how many patterns each toy has.',
+              style: theme.textTheme.bodySmall,
+            ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                for (final t in _store.toys)
+                  FilterChip(
+                    label: Text(counts[t] == null ? t : '$t (${counts[t]})'),
+                    selected: _picked.contains(t.toLowerCase()),
+                    onSelected: (on) {
+                      setState(() => on ? _picked.add(t.toLowerCase()) : _picked.remove(t.toLowerCase()));
+                      _save();
+                    },
+                  ),
+              ],
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Also show "Any toy" patterns'),
+              subtitle: const Text('Patterns not made for a specific toy play on all of them.'),
+              value: _any,
+              onChanged: _picked.isEmpty
+                  ? null
+                  : (v) {
+                      setState(() => _any = v);
+                      _save();
+                    },
+            ),
+            Row(
+              children: [
+                TextButton(
+                  onPressed: _picked.isEmpty
+                      ? null
+                      : () {
+                          setState(_picked.clear);
+                          _save();
+                        },
+                  child: const Text('Show all toys'),
+                ),
+                const Spacer(),
+                FilledButton(onPressed: () => Navigator.pop(context), child: const Text('Done')),
+              ],
             ),
           ],
         ),
