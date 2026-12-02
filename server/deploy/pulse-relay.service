@@ -1,0 +1,24 @@
+[Unit]
+Description=Pulse Remote partner relay
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Environment=PORT=8080
+ExecStart=/opt/pulse-relay/pulse-relay
+Restart=always
+RestartSec=2
+DynamicUser=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6
+MemoryMax=128M
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,10 @@
+name: pulse_relay
+description: Relay that pairs two Pulse Remote apps so one can control the other's toys.
+publish_to: none
+version: 1.0.0
+
+environment:
+  sdk: ^3.9.0
+
+dev_dependencies:
+  test: ^1.25.0
